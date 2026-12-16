@@ -80,6 +80,8 @@
          import declared ahead of Boot's settles all of them, and it is the version the graph already
          wanted rather than a version chosen here. -->
     <jackson2.version>2.23.0</jackson2.version>
+    <!-- Same for Jackson 3: swagger-core 3 (via springdoc 3.2.1) needs 3.2.3, Boot's BOM pins 3.1.8. -->
+    <jackson3.version>3.2.3</jackson3.version>
     <testcontainers.version>2.0.5</testcontainers.version>
 
     <compiler.plugin.version>3.16.0</compiler.plugin.version>
@@ -113,6 +115,13 @@
         <groupId>com.fasterxml.jackson</groupId>
         <artifactId>jackson-bom</artifactId>
         <version>${jackson2.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <dependency>
+        <groupId>tools.jackson</groupId>
+        <artifactId>jackson-bom</artifactId>
+        <version>${jackson3.version}</version>
         <type>pom</type>
         <scope>import</scope>
       </dependency>
