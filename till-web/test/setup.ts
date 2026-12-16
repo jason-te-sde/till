@@ -11,11 +11,11 @@ import { server } from './server'
  * interceptor the tests assert on what actually went over the wire, which is where those properties
  * live.
  *
- * `onUnhandledRequest: 'error'`, because a test that silently gets nothing back is a test that passes
+ * `onUnhandledFrame: 'error'`, because a test that silently gets nothing back is a test that passes
  * for the wrong reason.
  */
 beforeAll(() => {
-  server.listen({ onUnhandledRequest: 'error' })
+  server.listen({ onUnhandledFrame: 'error' })
 })
 
 afterEach(() => {
