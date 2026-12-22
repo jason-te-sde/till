@@ -13,8 +13,9 @@ mvn -B -ntp test -pl till-testkit -Dtill.sim.seeds=10000 -Dtest=SoakTest \
 The soak is not part of `verify` and is the thing most likely to find something. Do not skip it for a
 release.
 
-Check that the numbers in `README.md` still describe the build. Coverage, test count, and the soak
-figures are all measured, and a README quoting last month's numbers is a README nobody trusts.
+Check that the numbers in `README.md` and `docs/benchmarks.md` still describe the build. Coverage,
+test count, and the soak figures are all measured, and a page quoting last month's numbers is a page
+nobody trusts.
 
 ## The version
 

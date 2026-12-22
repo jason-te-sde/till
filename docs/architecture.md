@@ -33,6 +33,197 @@ browser ──> edge (nginx) ──> till-store ──> till-server ──> Post
          Cognito in production)     └──> till-store's consumer ──> the store's projection
 ```
 
+## The system at a glance
+
+```mermaid
+flowchart LR
+    B["browser<br/><i>React · Redux Toolkit</i>"]
+    IDP["Keycloak · Amazon Cognito<br/><i>OpenID Connect</i>"]
+
+    subgraph edge["edge · nginx"]
+        E["storefront files · CSP · rate limits<br/><i>5 s catalogue microcache</i>"]
+    end
+
+    subgraph store["till-store · backend-for-frontend"]
+        S["catalogue · search · orders<br/>sign-in · operator API"]
+        C["event consumer<br/><i>inbox: applied once</i>"]
+    end
+
+    R[("Redis<br/><i>sessions and tokens</i>")]
+    SDB[("PostgreSQL · store<br/><i>catalogue, orders, projection</i>")]
+
+    subgraph ledger["till-server · the ledger"]
+        L["REST · the loop · Kernel.decide"]
+        P["outbox publisher<br/><i>at least once</i>"]
+    end
+
+    LDB[("PostgreSQL · till<br/><i>stock, holds, outbox</i>")]
+    K[["Kafka<br/><i>keyed by entity</i>"]]
+
+    B -- "one origin · session cookie<br/>+ X-XSRF-TOKEN" --> E
+    B -. "sign in (redirects)" .-> IDP
+    E --> S
+    S -- "code exchange" --> IDP
+    S --> R
+    S --> SDB
+    S -- "reserve · commit · release<br/><i>client token, no shortcut</i>" --> L
+    L --> LDB
+    LDB --> P
+    P --> K
+    K --> C
+    C --> SDB
+```
+
+The load-bearing rule is one sentence: **the rules are a function, and the adapter writes all of its
+output or none of it.** Everything else follows from those two.
+
+**The browser talks to one origin.** The edge serves the storefront's files and proxies the rest to
+the store — the API, the sign-in round trip, the API docs. The ledger is not reachable through it at
+all, and nothing a browser can reach holds a ledger token.
+
+**The store is a backend-for-frontend.** It owns everything a customer sees that is not a stock level
+— the catalogue, search, orders, sign-in — and the operator console's API, which answers only the
+identity provider's `admins` group. It runs the OpenID Connect flow itself, keeps the tokens in a
+Redis session, and gives the browser a cookie no script can read.
+
+**The two services are split so that exactly one of them can be wrong about stock.** `till-server`
+owns the ledger. `till-store` owns the shop, keeps a read model of availability it builds by consuming
+the ledger's events, and reserves by calling the ledger over HTTP with an ordinary client token, on a
+separate database, with no privileged path of any kind. Its `available` is therefore allowed to be
+stale, and the worst a stale number can do is cost one customer a refused checkout. It cannot cause an
+oversell, because it is not consulted when a sale is decided. Orders converge on the ledger's answer
+whichever way the news arrives first — the HTTP response or the event.
+
+`Decision` is the seam. The kernel returns a batch — one outcome for the caller, the row changes that
+make it true, the events that describe them, and the idempotency record — and a `Ledger` applies the
+whole batch in one transaction. Splitting that transaction is the failure the type exists to make
+hard to express: a stock level lowered without its reservation moving to `COMMITTED` is stock that has
+left the building and is still promised to somebody.
+
+<details>
+<summary><b>Signing in without giving the browser a token</b></summary>
+
+```mermaid
+sequenceDiagram
+    participant B as browser
+    participant S as till-store
+    participant P as identity provider
+    participant R as Redis
+
+    B->>S: GET /oauth2/authorization/idp?returnTo=/checkout
+    S->>R: session: state, nonce, PKCE verifier, returnTo (checked: a path on this site)
+    S-->>B: 302 to the provider, with code_challenge (S256), state, nonce
+    B->>P: sign in on the provider's own page
+    P-->>B: 302 /login/oauth2/code/idp?code&state
+    B->>S: the callback, with the session cookie
+    S->>P: code + verifier + client secret (server to server)
+    P-->>S: ID token and access token
+    Note over S: signature, issuer, audience, nonce checked;<br/>cognito:groups → roles
+    S->>R: new session id; tokens stay here
+    S-->>B: 302 /checkout, HttpOnly SameSite=Lax cookie, new CSRF token
+```
+
+The browser ends up holding a session id it cannot read from script and a CSRF token it must echo in
+a header on every write. A script injected into the page could make requests while the page is open,
+but it could not take a token anywhere, because there is no token on the page to take.
+
+Two things a first version of this gets wrong, and both are tested: **where to return after signing
+in** has to be a path on this site, or the sign-in link becomes a way to send customers anywhere the
+moment after they have typed their password; and **the state has to be bound to the session that
+started the flow**, or an attacker can finish their own sign-in in a victim's browser and collect
+whatever the victim buys next.
+</details>
+
+<details>
+<summary><b>The path of a reservation</b></summary>
+
+```mermaid
+sequenceDiagram
+    participant C as client
+    participant T as Till
+    participant K as Kernel
+    participant D as PostgreSQL
+
+    C->>T: reserve(key, lines, ttl)
+    T->>D: read: record? reservation? stock
+    Note over D: one statement, in autocommit —<br/>PostgreSQL gives one statement one instant
+    D-->>T: Snapshot
+    T->>K: decide(snapshot, command, now)
+    Note over K: check availability, all lines or none
+    K-->>T: Decision
+    opt short of stock
+        T->>D: read again, with the expired holds in the way
+        Note over D: this read does open a transaction:<br/>what it reads next depends on what it finds
+        T->>K: decide again: write them off, check availability
+    end
+    T->>D: one transaction: stock, reservation, events, record
+    Note over D: every statement carries the version it expects.<br/>If one moved, nothing is written
+    D-->>T: applied
+    T-->>C: Reserved(id, expiresAt)
+```
+
+If the apply is refused, `Till` loads again and decides again. There is no sleep between attempts: a
+conflict means somebody else's transaction committed, which means progress was made by somebody.
+</details>
+
+<details>
+<summary><b>Outbox, inbox, and why both are needed</b></summary>
+
+An event is written in the same transaction as the change it describes, so there is no window where
+stock moved and nobody downstream will hear about it. A publisher drains the table afterwards and
+delivers **at least once** — which is not a caveat but a design choice, because the alternative
+(marking published before delivering) loses events instead of repeating them.
+
+That choice is only affordable because the reader can absorb it. So the consumer has the mirror:
+every event is inserted into an inbox table by the producer's deduplication key **in the same
+transaction** as the numbers it moves. A redelivery hits the primary key, the transaction is
+abandoned, nothing shifts.
+
+This matters more than it sounds. The reservation events carry *deltas* — a list of lines — so a
+duplicate does not merely waste work, it moves `reserved` twice and the projection is quietly and
+permanently wrong. An outbox without an inbox is half a design, and the missing half is the half
+that keeps the reader correct.
+
+Two more details:
+
+- **Records are keyed by the entity the event is about** — the reservation, or the SKU for an
+  adjustment — so one reservation's reserve-then-commit cannot arrive backwards. There is no global
+  order; the outbox sequence rides in a header for a consumer that needs to notice. The key is
+  chosen by an exhaustive switch over the sealed `Event`, so a sixth event type breaks the build
+  rather than silently defaulting to round-robin partitioning.
+- **Offsets are committed after the projection commits.** Auto-commit acknowledges on a timer,
+  including records not yet applied, so a crash loses them silently. Committing after makes the
+  failure mode a replay, which the inbox makes free.
+
+`StockAdjusted` is the only event carrying absolute levels rather than a delta, which makes it the
+only thing that can repair a projection that has drifted — so it is applied as a set, deliberately.
+</details>
+
+<details>
+<summary><b>Why a retry is safe</b></summary>
+
+Two copies of one request arrive at two servers at the same instant. Both load a snapshot with no
+idempotency record, both decide to act, and both try to insert it. One transaction wins. The other is
+refused by the primary key, returns "conflict", reloads, finds the record, and replays it. No lock,
+and no window in which both succeed.
+
+Two details are where this usually goes wrong, and both are tested:
+
+1. **A reserve's fingerprint excludes the reservation id.** The server mints one per HTTP request, as
+   a stateless server must, so including it would give every retry a different fingerprint and every
+   retry would be rejected as a key reuse.
+2. **Lines are canonicalised first** — sorted by SKU, duplicates refused — so a body listing the same
+   SKUs in a different order is the same request.
+
+A key reused for a genuinely *different* request is refused rather than served, because the two
+cannot both be the one the key names. That is the one rejection never recorded under its own key:
+recording it would make the mistake permanent.
+
+And rejections *are* recorded. A retry of a request refused for want of stock is told the same "no" —
+because the alternative is a client that retried a timeout being told "out of stock" and then
+"created", having been charged for one order and shipped two.
+</details>
+
 ## The three-bucket model
 
 Stock is two stored numbers and one derived one:
@@ -64,7 +255,7 @@ rows do. Two calls with equal arguments return equal results, on any machine, in
 
 That is not purity for its own sake. It is what makes the simulator in `till-testkit` possible: a
 whole day of contention between eight callers, with crashes and clock jumps, becomes a function of
-one integer seed, running at about sixty thousand steps a second (59,927 in the soak recorded in the README), checking every invariant
+one integer seed, running at about sixty thousand steps a second (59,927 in the soak recorded in [benchmarks.md](benchmarks.md)), checking every invariant
 after every step. Rules that live inside a transaction can only be tested at the speed of a database,
 which is about four orders of magnitude slower and not reproducible.
 
@@ -372,6 +563,35 @@ all.
   one. How stale the cache may serve is the origin's decision: an earlier configuration let nginx
   serve stale "while updating", with no upper bound, and one refetch it could not store froze an
   entry for as long as traffic kept it warm.
+
+## Reading the code
+
+Fifteen minutes, in this order:
+
+| File | Why |
+| --- | --- |
+| [`core/Kernel.java`](../till-core/src/main/java/io/till/core/Kernel.java) | the rules, as one pure function |
+| [`core/Decision.java`](../till-core/src/main/java/io/till/core/Decision.java) | the contract that makes "all of it or none of it" structural |
+| [`core/Till.java`](../till-core/src/main/java/io/till/core/Till.java) | the four-line loop, and why there is no backoff in it |
+| [`testkit/Invariants.java`](../till-testkit/src/main/java/io/till/testkit/Invariants.java) | the properties, and what each one catches |
+| [`testkit/Sim.java`](../till-testkit/src/main/java/io/till/testkit/Sim.java) | why a command is three phases rather than one |
+| [`jdbc/JdbcLedger.java`](../till-jdbc/src/main/java/io/till/jdbc/JdbcLedger.java) | a lean load and an apply in one statement each, a reclaiming load in one transaction, and why |
+| [`server/CommandBatcher.java`](../till-server/src/main/java/io/till/server/CommandBatcher.java) | one writer behind a bounded queue, and the watchdog that found a database swapping |
+| [`store/ledger/LedgerKeys.java`](../till-store/src/main/java/io/till/store/ledger/LedgerKeys.java) | why a customer's idempotency key never reaches the ledger as it was sent |
+| [`store/orders/OrderService.java`](../till-store/src/main/java/io/till/store/orders/OrderService.java) | no transaction across a call to another service, and why that is safe |
+| [`store/events/Projector.java`](../till-store/src/main/java/io/till/store/events/Projector.java) | three read models, one transaction, and the inbox that makes at-least-once affordable |
+| [`store/auth/SecurityConfiguration.java`](../till-store/src/main/java/io/till/store/auth/SecurityConfiguration.java) | the backend-for-frontend, in one class |
+| [`web/api/storeApi.ts`](../till-web/src/api/storeApi.ts) | the two headers that are the storefront's whole security story |
+| [`web/features/checkout/useCheckoutAttempt.ts`](../till-web/src/features/checkout/useCheckoutAttempt.ts) | one checkout attempt, one key per cart, and why a changed cart is a new request |
+
+| Document | |
+| --- | --- |
+| [`docs/architecture.md`](architecture.md) | the layering, the seam, the store and the edge |
+| [`docs/testing.md`](testing.md) | what each layer proves, and the known gaps |
+| [`docs/operations.md`](operations.md) | running it: settings, sign-in, the edge, alerting, retention, backup |
+| [`docs/load-test.md`](load-test.md) | the load-test protocol, and every run on AWS: what it found and what changed because of it |
+| [`infra/README.md`](../infra/README.md) | the AWS deployment: Terraform, the script that starts, checks and stops it, and what it costs |
+| [`docs/design/`](design/) | one note per decision, each with its costs and rejected alternatives |
 
 ## Further reading
 

@@ -261,8 +261,8 @@ cd till-web && npx playwright install chromium && npm run e2e
 
 `TILL_TEST_DB_URL` names a **server**, not a database: each module creates one of its own on it, so
 that the module managing its schema with `JdbcSchema` and the module managing it with Flyway cannot
-leave each other a schema the other does not expect. That was not a hypothetical — see the bug list
-in the README.
+leave each other a schema the other does not expect. That was not a hypothetical — see the
+[bug list](bugs.md).
 
 Without Docker and without that variable, the PostgreSQL suites **skip** locally and **fail** in CI.
 Skipping locally is a kindness; skipping in CI would turn "the adapter was never tested on this

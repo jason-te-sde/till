@@ -214,6 +214,11 @@ explicitly not: it is a testing tool and it will change.
 
 ### Changed
 
+- **The README is short.** It keeps what till is, the features, a quick start, the load-test headline
+  and the limitations. The rest moved, unchanged: the highlights, the tour, what is implemented and
+  the stack to `docs/overview.md`; the system diagrams and the reading order to
+  `docs/architecture.md`; the numbers to `docs/benchmarks.md`; the bug list to `docs/bugs.md`. The
+  test-count and coverage badges are gone; the measured figures are in `docs/benchmarks.md`.
 - **Commands that wait together are decided together, and written in one call**
   ([ADR 16](docs/design/0016-batched-commands.md)). Every command now goes through a batcher in front
   of the ledger: a bounded queue (`till.batch.queue-capacity`, 1024) and one worker that takes whatever
@@ -427,7 +432,7 @@ First release.
 
 ### Bugs found before release
 
-Listed in the README, with what caught each.
+Listed in [docs/bugs.md](docs/bugs.md), with what caught each.
 
 [Unreleased]: https://github.com/jason-te-sde/till/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/jason-te-sde/till/releases/tag/v0.1.0
