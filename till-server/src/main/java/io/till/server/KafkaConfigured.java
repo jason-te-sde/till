@@ -16,7 +16,7 @@ import org.springframework.core.type.AnnotatedTypeMetadata;
  *
  * <p>Caught by the integration suite, which is the second time a Spring condition has been wrong in
  * this project in a way the annotation's name actively encouraged. The first was
- * {@code @ConditionalOnMissingBean} on a {@code @Component}; both are in the README's table.
+ * {@code @ConditionalOnMissingBean} on a {@code @Component}; both are in docs/bugs.md.
  *
  * <p>Deleting the property from the YAML would also have worked and is worse: the env var is how a
  * deployment turns Kafka on, and a switch that only exists in a Java default is a switch nobody
