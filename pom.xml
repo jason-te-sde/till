@@ -69,29 +69,29 @@
 
     <!-- Only till-server depends on Spring. Everything below it is plain Java, which is what
          makes the kernel testable without a container and embeddable without one. -->
-    <spring-boot.version>4.2.0</spring-boot.version>
-    <springdoc.version>3.2.1</springdoc.version>
+    <spring-boot.version>4.2.1</spring-boot.version>
+    <springdoc.version>3.3.1</springdoc.version>
     <postgresql.version>42.7.15</postgresql.version>
-    <awssdk.version>2.59.11</awssdk.version>
+    <awssdk.version>2.61.8</awssdk.version>
 
     <!-- Spring Boot 4 serialises with Jackson 3 (tools.jackson) and manages Jackson 2 only for the
          things that still need it. springdoc's Swagger dependencies and Flyway want a newer Jackson 2
          than Boot's BOM pins, which requireUpperBoundDeps reports as four separate conflicts. One BOM
          import declared ahead of Boot's settles all of them, and it is the version the graph already
          wanted rather than a version chosen here. -->
-    <jackson2.version>2.23.0</jackson2.version>
+    <jackson2.version>2.23.1</jackson2.version>
     <!-- Same for Jackson 3: swagger-core 3 (via springdoc 3.2.1) needs 3.2.3, Boot's BOM pins 3.1.8. -->
-    <jackson3.version>3.2.3</jackson3.version>
+    <jackson3.version>3.3.1</jackson3.version>
     <testcontainers.version>2.0.5</testcontainers.version>
 
     <compiler.plugin.version>3.16.0</compiler.plugin.version>
-    <surefire.plugin.version>3.6.1</surefire.plugin.version>
-    <failsafe.plugin.version>3.6.1</failsafe.plugin.version>
+    <surefire.plugin.version>3.7.0</surefire.plugin.version>
+    <failsafe.plugin.version>3.7.0</failsafe.plugin.version>
     <jacoco.plugin.version>0.8.16</jacoco.plugin.version>
-    <enforcer.plugin.version>3.7.0</enforcer.plugin.version>
+    <enforcer.plugin.version>3.8.0</enforcer.plugin.version>
     <shade.plugin.version>3.6.2</shade.plugin.version>
     <jar.plugin.version>3.5.1</jar.plugin.version>
-    <source.plugin.version>3.4.0</source.plugin.version>
+    <source.plugin.version>3.5.0</source.plugin.version>
     <javadoc.plugin.version>3.12.0</javadoc.plugin.version>
     <gpg.plugin.version>3.2.8</gpg.plugin.version>
     <central.plugin.version>0.12.0</central.plugin.version>
